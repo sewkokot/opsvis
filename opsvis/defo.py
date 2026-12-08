@@ -856,7 +856,7 @@ def _plot_defo_mode_3d(modeNo, sfac, nep, unDefoFlag, fmt_defo, fmt_undefo,
                         lw=0.4, ms=2, mfc='g', mec='g')
 
         # 8-node brick, 3d defo
-        elif (ele_classtag == EleClassTag.brick8n):
+        elif (ele_classtag in {EleClassTag.brick8n, EleClassTag.SSPbrick}):
 
             nen, ndf = 8, 3
             nodes_geo_order = np.array([0, 1, 2, 3, 0], dtype=int)  # bottom face nodes loop
