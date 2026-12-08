@@ -260,7 +260,7 @@ def _plot_model_2d(node_labels, element_labels, offset_nd_label, axis_off,
                 ax.text(xt, yt, f'{ele_tag}', va=va, ha=ha, color='red')
 
         # 2d quadrilateral (quad) elements plot_model
-        elif (ele_classtag == EleClassTag.quad4n):
+        elif (ele_classtag in {EleClassTag.quad4n, EleClassTag.SSPquad}):
 
             nen = 4
             nodes_geo_order = [0, 1, 2, 3, 0]

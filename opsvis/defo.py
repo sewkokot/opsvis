@@ -282,7 +282,7 @@ def _plot_defo_mode_2d(modeNo, sfac, nep, unDefoFlag, fmt_defo, fmt_undefo,
                     **fmt_defo)
 
         # 2d quadrilateral (quad) elements plot_defo
-        elif (ele_classtag == EleClassTag.quad4n):
+        elif (ele_classtag in {EleClassTag.quad4n, EleClassTag.SSPquad}):
 
             nen, ndf = 4, 2
             nodes_geo_order = [0, 1, 2, 3, 0]
