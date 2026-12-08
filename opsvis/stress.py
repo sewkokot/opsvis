@@ -110,6 +110,7 @@ def ele_tags_stress_related(ele_tags):
                                  EleClassTag.quad4n,
                                  EleClassTag.quad8n,
                                  EleClassTag.quad9n,
+                                 EleClassTag.SSPquad,
                                  EleClassTag.ShellMITC4,
                                  EleClassTag.ShellMITC9,
                                  EleClassTag.ASDShellQ4,
@@ -128,7 +129,7 @@ def ele_tags_stress_related(ele_tags):
     return ele_tags_for_stress
 
 
-def sig_out_per_node(how_many='all'):
+def sig_out_per_node(how_many='all', nu=0.):
     """Return a 2d numpy array of stress components per OpenSees node.
 
     Three first stress components (sxx, syy, sxy) are calculated and
@@ -139,6 +140,10 @@ def sig_out_per_node(how_many='all'):
     Args:
         how_many (str): supported options are: 'all' - all components,
             'sxx', 'syy', 'sxy', 'svm' (or 'vmis'), 's1', 's2', 'angle'.
+
+        nu (float): Poisson's ratio, used for svm in plane strain:
+            szz = nu * (sxx + syy). Keep the default 0. for plane stress
+            (szz = 0).
 
     Returns:
         sig_out (ndarray): a 2d array of stress components per node with
@@ -152,7 +157,8 @@ def sig_out_per_node(how_many='all'):
        s1, s2: principal stresses
        angle: angle of the principal stress s1
     """
-    ele_tags = ops.getEleTags()
+    ele_tags_all = ops.getEleTags()
+    ele_tags = ele_tags_stress_related(ele_tags_all)
     node_tags = ops.getNodeTags()
     n_nodes = len(node_tags)
 
@@ -178,7 +184,7 @@ def sig_out_per_node(how_many='all'):
         if ele_classtag == EleClassTag.SSPquad:
             sig_ip_el = ops.eleResponse(ele_tag, 'stress')
             # sigM_nd = sigM_ip
-            sigM_np = np.tile(sig_ip_el, (nen, 1))
+            sigM_nd = np.tile(sig_ip_el, (nen, 1))
 
         else:
             sig_nd_el = ops.eleResponse(ele_tag, 'stressAtNodes')
@@ -200,7 +206,10 @@ def sig_out_per_node(how_many='all'):
 
     if how_many == 'all' or how_many == 'svm' or how_many == 'vmis':
         # warning reshape from (pts,ncomp) to (ncomp,pts)
-        vm_out = vm_stress(np.transpose(sig_out[:, :3]))
+        sxx, syy, sxy = np.transpose(sig_out[:, :3])
+        szz = nu * (sxx + syy)  # plane strain; zero for nu=0 (plane stress)
+        zero = np.zeros(n_nodes)
+        vm_out = vm_stress(np.array([sxx, syy, szz, sxy, zero, zero]))
         sig_out[:, 3] = vm_out
 
     if (how_many == 'all' or how_many == 's1' or how_many == 's2' or how_many == 'angle'):  # noqa: E501
@@ -264,7 +273,7 @@ def sig_component_per_node(stress_str, nu):
 
         if ele_classtag == EleClassTag.SSPquad:
             sig_ip_el = ops.eleResponse(ele_tag, 'stress')
-            sigM_np = np.tile(sig_ip_el, (nen, 1))
+            sigM_nd = np.tile(sig_ip_el, (nen, 1))
 
         else:
             sig_nd_el = ops.eleResponse(ele_tag, 'stressAtNodes')
@@ -290,7 +299,10 @@ def sig_component_per_node(stress_str, nu):
     elif stress_str == 'szz':
         sig_out_vec = nu * (sig_out[:, 0] + sig_out[:, 1])
     elif stress_str == 'svm' or stress_str == 'vmis':
-        sig_out_vec = vm_stress(np.transpose(sig_out[:, :3]))
+        sxx, syy, sxy = np.transpose(sig_out[:, :3])
+        szz = nu * (sxx + syy)  # plane strain; zero for nu=0 (plane stress)
+        zero = np.zeros(n_nodes)
+        sig_out_vec = vm_stress(np.array([sxx, syy, szz, sxy, zero, zero]))
     elif (stress_str == 's1' or stress_str == 's2' or stress_str == 'angle'):
         princ_sig_out = princ_stress(np.transpose(sig_out[:, :3]))
         if stress_str == 's1':
@@ -525,7 +537,7 @@ def bricks_to_24tris(bricks_conn, nds_crd, nds_val, disps=None):
         # brick centroids
         nds_c_crd[i*6] = np.array([np.sum(nds_crd[[n0, n1, n5, n4], 0])/4.,
                                    np.sum(nds_crd[[n0, n1, n5, n4], 1])/4.,
-                                   np.sum(nds_crd[[n0, n1, n5, n5], 2])/4.])
+                                   np.sum(nds_crd[[n0, n1, n5, n4], 2])/4.])
         nds_c_crd[i*6+1] = np.array([np.sum(nds_crd[[n1, n2, n6, n5], 0])/4.,
                                      np.sum(nds_crd[[n1, n2, n6, n5], 1])/4.,
                                      np.sum(nds_crd[[n1, n2, n6, n5], 2])/4.])
@@ -629,37 +641,26 @@ def bricks_to_48tris(bricks_conn, nds_crd, nds_val, disps=None):
 
     tris_conn = np.zeros((48*n_bricks, 3), dtype=int)
 
+    # nodes of each face: 4 corners, then 4 mid-edge nodes
+    faces = np.array([[0, 1, 5, 4, 8, 17, 12, 16],
+                      [1, 2, 6, 5, 9, 18, 13, 17],
+                      [2, 3, 7, 6, 10, 19, 14, 18],
+                      [3, 0, 4, 7, 11, 16, 15, 19],
+                      [4, 5, 6, 7, 12, 13, 14, 15],
+                      [0, 1, 2, 3, 8, 9, 10, 11]])
+
     for i, brick_conn in enumerate(bricks_conn):
         j = 48*i
         n0, n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, \
             n14, n15, n16, n17, n18, n19 = brick_conn
 
-        # brick centroids
-        nds_c_crd[i*6] = np.array([np.sum(nds_crd[[n0, n1, n5, n4], 0])/4.,
-                                   np.sum(nds_crd[[n0, n1, n5, n4], 1])/4.,
-                                   np.sum(nds_crd[[n0, n1, n5, n5], 2])/4.])
-        nds_c_crd[i*6+1] = np.array([np.sum(nds_crd[[n1, n2, n6, n5], 0])/4.,
-                                     np.sum(nds_crd[[n1, n2, n6, n5], 1])/4.,
-                                     np.sum(nds_crd[[n1, n2, n6, n5], 2])/4.])
-        nds_c_crd[i*6+2] = np.array([np.sum(nds_crd[[n2, n3, n7, n6], 0])/4.,
-                                     np.sum(nds_crd[[n2, n3, n7, n6], 1])/4.,
-                                     np.sum(nds_crd[[n2, n3, n7, n6], 2])/4.])
-        nds_c_crd[i*6+3] = np.array([np.sum(nds_crd[[n3, n0, n4, n7], 0])/4.,
-                                     np.sum(nds_crd[[n3, n0, n4, n7], 1])/4.,
-                                     np.sum(nds_crd[[n3, n0, n4, n7], 2])/4.])
-        nds_c_crd[i*6+4] = np.array([np.sum(nds_crd[[n4, n5, n6, n7], 0])/4.,
-                                     np.sum(nds_crd[[n4, n5, n6, n7], 1])/4.,
-                                     np.sum(nds_crd[[n4, n5, n6, n7], 2])/4.])
-        nds_c_crd[i*6+5] = np.array([np.sum(nds_crd[[n0, n1, n2, n3], 0])/4.,
-                                     np.sum(nds_crd[[n0, n1, n2, n3], 1])/4.,
-                                     np.sum(nds_crd[[n0, n1, n2, n3], 2])/4.])
-
-        nds_c_val[6*i] = np.sum(nds_val[[n0, n1, n5, n4]])/4.
-        nds_c_val[6*i+1] = np.sum(nds_val[[n1, n2, n6, n5]])/4.
-        nds_c_val[6*i+2] = np.sum(nds_val[[n2, n3, n7, n6]])/4.
-        nds_c_val[6*i+3] = np.sum(nds_val[[n3, n0, n4, n7]])/4.
-        nds_c_val[6*i+4] = np.sum(nds_val[[n4, n5, n6, n7]])/4.
-        nds_c_val[6*i+5] = np.sum(nds_val[[n0, n1, n2, n3]])/4.
+        # face centroids, interpolated with the shape functions of the 8-node face
+        for f, face in enumerate(faces):
+            nds = brick_conn[face]
+            nds_c_crd[6*i + f] = quad8n_val_at_center(nds_crd[nds])
+            nds_c_val[6*i + f] = quad8n_val_at_center(nds_val[nds])
+            if disps is not None:
+                disps_c[6*i + f] = quad8n_val_at_center(disps[nds])
 
         # triangles connectivity
         tris_conn[j] = np.array([n0, n8, n_nds+i*6])
@@ -716,20 +717,6 @@ def bricks_to_48tris(bricks_conn, nds_crd, nds_val, disps=None):
         tris_conn[j+46] = np.array([n3, n11, n_nds+i*6+5])
         tris_conn[j+47] = np.array([n11, n0, n_nds+i*6+5])
 
-        if disps is not None:
-            disps_c[6*i] = np.sum(disps[[n0, n1, n5, n4,
-                                         n8, n17, n12, n16]], axis=0)/4.
-            disps_c[6*i+1] = np.sum(disps[[n1, n2, n6, n5,
-                                           n9, n18, n13, n17]], axis=0)/4.
-            disps_c[6*i+2] = np.sum(disps[[n2, n3, n7, n6,
-                                           n10, n19, n14, n18]], axis=0)/4.
-            disps_c[6*i+3] = np.sum(disps[[n3, n0, n4, n7,
-                                           n11, n16, n15, n19]], axis=0)/4.
-            disps_c[6*i+4] = np.sum(disps[[n4, n5, n6, n7,
-                                           n12, n13, n14, n15]], axis=0)/4.
-            disps_c[6*i+5] = np.sum(disps[[n0, n1, n2, n3,
-                                           n8, n9, n10, n11]], axis=0)/4.
-
     return tris_conn, nds_c_crd, nds_c_val, disps_c
 
 
@@ -773,6 +760,10 @@ def tetra10n_to_16tris(tetras10n_conn):
     Returns:
         tris_conn_subdiv (ndarray):
     """
+    # Node order (numbered from 1): 1-4 corners, then the mid-edge nodes
+    # 5: 1-2, 6: 2-3, 7: 1-3, 8: 1-4, 9: 2-4, 10: 3-4,
+    # as in TenNodeTetrahedronSK and TenNodeTetrahedronStd.
+    # TenNodeTetrahedron in OpenSees has nodes 9 and 10 exchanged (gmsh order).
     n_tetras, _ = tetras10n_conn.shape
     # n_nds, _ = nds_crd.shape
 
@@ -908,7 +899,7 @@ def plot_stress_2d(nds_val, mesh_outline=1, cmap='turbo', levels=50,
     elif (ele_classtag == EleClassTag.tri6n):
         nen = 6
 
-    elif (ele_classtag == EleClassTag.quad4n):
+    elif (ele_classtag in {EleClassTag.quad4n, EleClassTag.SSPquad}):
         nen = 4
 
     elif (ele_classtag == EleClassTag.quad8n):
@@ -943,7 +934,7 @@ def plot_stress_2d(nds_val, mesh_outline=1, cmap='turbo', levels=50,
         nds_crd_all = nds_crd
         nds_val_all = nds_val
 
-    elif (ele_classtag == EleClassTag.quad4n):
+    elif (ele_classtag in {EleClassTag.quad4n, EleClassTag.SSPquad}):
         tris_conn, nds_c_crd, nds_c_val, disps_c = \
             quads_to_4tris(eles_conn, nds_crd, nds_val)
 
@@ -1122,10 +1113,15 @@ def plot_stress(stress_str, mesh_outline=1, cmap='turbo', levels=50,
 
         levels (int): number and positions of the contour lines / regions.
 
+        nu (float): Poisson's ratio, used for 'szz' and 'vmis' in plane
+            strain: szz = nu * (sxx + syy). Keep the default 0. for plane
+            stress (szz = 0).
+
     Usage:
         ::
 
-            opsv.plot_stress('vmis')
+            opsv.plot_stress('vmis')  # plane stress
+            opsv.plot_stress('vmis', nu=0.3)  # plane strain
             plt.xlabel('x [m]')
             plt.ylabel('y [m]')
             plt.show()
