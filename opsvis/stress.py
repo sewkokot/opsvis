@@ -162,18 +162,16 @@ def sig_out_per_node(how_many='all', nu=0.):
     node_tags = ops.getNodeTags()
     n_nodes = len(node_tags)
 
-    ele_classtag = ops.getEleClassTags(ele_tags[0])[0]
-
     # initialize helper arrays
     sig_out = np.zeros((n_nodes, 7))
 
     nodes_tag_count = np.zeros((n_nodes, 2), dtype=int)
     nodes_tag_count[:, 0] = node_tags
 
-    nen = np.shape(ops.eleNodes(ele_tags[0]))[0]
-
     for i, ele_tag in enumerate(ele_tags):
+        ele_classtag = ops.getEleClassTags(ele_tag)[0]
         ele_node_tags = ops.eleNodes(ele_tag)
+        nen = len(ele_node_tags)
 
         tmp_list = [0]*nen
         for j, ele_node_tag in enumerate(ele_node_tags):
@@ -250,8 +248,6 @@ def sig_component_per_node(stress_str, nu):
     ele_tags_all = ops.getEleTags()
     ele_tags = ele_tags_stress_related(ele_tags_all)
 
-    ele_classtag = ops.getEleClassTags(ele_tags[0])[0]
-
     node_tags = ops.getNodeTags()
     n_nodes = len(node_tags)
 
@@ -260,10 +256,10 @@ def sig_component_per_node(stress_str, nu):
     nodes_tag_count = np.zeros((n_nodes, 2), dtype=int)
     nodes_tag_count[:, 0] = node_tags
 
-    nen = np.shape(ops.eleNodes(ele_tags[0]))[0]
-
     for i, ele_tag in enumerate(ele_tags):
+        ele_classtag = ops.getEleClassTags(ele_tag)[0]
         ele_node_tags = ops.eleNodes(ele_tag)
+        nen = len(ele_node_tags)
 
         tmp_list = [0]*nen
         for j, ele_node_tag in enumerate(ele_node_tags):
@@ -332,17 +328,16 @@ def eps_component_per_node(strain_str, nu):
 
     ele_tags_all = ops.getEleTags()
     ele_tags = ele_tags_stress_related(ele_tags_all)
-    ele_classtag = ops.getEleClassTags(ele_tags[0])[0]
     node_tags = ops.getNodeTags()
     n_nodes = len(node_tags)
     eps_out = np.zeros((n_nodes, 4))
     nodes_tag_count = np.zeros((n_nodes, 2), dtype=int)
     nodes_tag_count[:, 0] = node_tags
 
-    nen = np.shape(ops.eleNodes(ele_tags[0]))[0]
-
     for i, ele_tag in enumerate(ele_tags):
+        ele_classtag = ops.getEleClassTags(ele_tag)[0]
         ele_node_tags = ops.eleNodes(ele_tag)
+        nen = len(ele_node_tags)
 
         tmp_list = [0]*nen
         for j, ele_node_tag in enumerate(ele_node_tags):
@@ -889,24 +884,13 @@ def plot_stress_2d(nds_val, mesh_outline=1, cmap='turbo', levels=50,
 
     ele_tags = ele_tags_stress_related(ele_tags_all)
 
-    n_nodes, n_eles = len(node_tags), len(ele_tags)
+    n_nodes = len(node_tags)
 
-    ele_classtag = ops.getEleClassTags(ele_tags[0])[0]
-
-    if (ele_classtag == EleClassTag.tri3n):
-        nen = 3
-
-    elif (ele_classtag == EleClassTag.tri6n):
-        nen = 6
-
-    elif (ele_classtag in {EleClassTag.quad4n, EleClassTag.SSPquad}):
-        nen = 4
-
-    elif (ele_classtag == EleClassTag.quad8n):
-        nen = 8
-
-    elif (ele_classtag == EleClassTag.quad9n):
-        nen = 9
+    # element tags grouped by element type
+    ele_tags_by_class = {}
+    for ele_tag in ele_tags:
+        ele_classtag = ops.getEleClassTags(ele_tag)[0]
+        ele_tags_by_class.setdefault(ele_classtag, []).append(ele_tag)
 
     nds_crd = np.zeros((n_nodes, 2))
     nds_uxy = np.zeros((n_nodes, 2))
@@ -921,53 +905,61 @@ def plot_stress_2d(nds_val, mesh_outline=1, cmap='turbo', levels=50,
 
     nds_crd = nds_crd + sfac * nds_uxy
 
-    eles_conn = np.zeros((n_eles, nen), dtype=int)
+    tris_conn_all = []
+    eles_conn_all = []  # for the mesh outline, one array per element type
 
-    for i, ele_tag in enumerate(ele_tags):
-        ele_node_tags = ops.eleNodes(ele_tag)
+    # nodes, then the additional center points of all element types
+    nds_crd_all = nds_crd
+    nds_val_all = nds_val
 
-        for j, ele_node_tag in enumerate(ele_node_tags):
-            eles_conn[i, j] = node_tags.index(ele_node_tag)
+    for ele_classtag, ele_tags_i in ele_tags_by_class.items():
+        eles_conn = np.array([[node_tags.index(ele_node_tag)
+                               for ele_node_tag in ops.eleNodes(ele_tag)]
+                              for ele_tag in ele_tags_i])
 
-    if (ele_classtag == EleClassTag.tri3n):
-        tris_conn = eles_conn
-        nds_crd_all = nds_crd
-        nds_val_all = nds_val
+        # stays None for elements without center points
+        nds_c_crd = None
 
-    elif (ele_classtag in {EleClassTag.quad4n, EleClassTag.SSPquad}):
-        tris_conn, nds_c_crd, nds_c_val, disps_c = \
-            quads_to_4tris(eles_conn, nds_crd, nds_val)
+        if (ele_classtag == EleClassTag.tri3n):
+            tris_conn = eles_conn
 
-        nds_crd_all = np.vstack((nds_crd, nds_c_crd))
-        nds_val_all = np.hstack((nds_val, nds_c_val))
+        elif (ele_classtag in {EleClassTag.quad4n, EleClassTag.SSPquad}):
+            tris_conn, nds_c_crd, nds_c_val, disps_c = \
+                quads_to_4tris(eles_conn, nds_crd, nds_val)
 
-    elif (ele_classtag == EleClassTag.tri6n):
-        tris_conn = tris6n_to_4tris(eles_conn)
-        nds_crd_all = nds_crd
-        nds_val_all = nds_val
+        elif (ele_classtag == EleClassTag.tri6n):
+            tris_conn = tris6n_to_4tris(eles_conn)
 
-    elif (ele_classtag == EleClassTag.quad8n):
-        tris_conn, nds_c_crd, nds_c_val = quads_to_8tris_8n(eles_conn,
-                                                            nds_crd, nds_val)
+        elif (ele_classtag == EleClassTag.quad8n):
+            tris_conn, nds_c_crd, nds_c_val = \
+                quads_to_8tris_8n(eles_conn, nds_crd, nds_val)
 
-        nds_crd_all = np.vstack((nds_crd, nds_c_crd))
-        nds_val_all = np.hstack((nds_val, nds_c_val))
+        elif (ele_classtag == EleClassTag.quad9n):
+            tris_conn = quads_to_8tris_9n(eles_conn)
 
-    elif (ele_classtag == EleClassTag.quad9n):
-        tris_conn = quads_to_8tris_9n(eles_conn)
-        nds_crd_all = nds_crd
-        nds_val_all = nds_val
+        if nds_c_crd is not None:
+            # tris_conn numbers the center points from n_nodes; shift them
+            # behind the center points of the previous element types
+            tris_conn = np.where(tris_conn >= n_nodes,
+                                 tris_conn + len(nds_crd_all) - n_nodes,
+                                 tris_conn)
+            nds_crd_all = np.vstack((nds_crd_all, nds_c_crd))
+            nds_val_all = np.hstack((nds_val_all, nds_c_val))
+
+        tris_conn_all.append(tris_conn)
+        eles_conn_all.append(eles_conn)
 
     # 1. plot contour maps
     triangulation = tri.Triangulation(nds_crd_all[:, 0],
                                       nds_crd_all[:, 1],
-                                      tris_conn)
+                                      np.vstack(tris_conn_all))
 
     plt.tricontourf(triangulation, nds_val_all, levels=levels, cmap=cmap)
 
     # 2. plot original mesh (quad) without subdivision into triangles
     if mesh_outline:
-        plot_mesh_2d(nds_crd, eles_conn)
+        for eles_conn in eles_conn_all:
+            plot_mesh_2d(nds_crd, eles_conn)
 
     plt.colorbar()
     plt.axis('equal')
