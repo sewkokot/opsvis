@@ -79,6 +79,87 @@ def defo_scale(nep, node_tags, ratio=0.1):
     return sfac
 
 
+def _sfac_1d(node_tags, modeNo, ratio=0.1):
+    """Scale factor for 1d models: the largest displacement is plotted as
+    ratio of the model length (in plot positions)."""
+    pos = opsvmodel._node_pos_1d(ops.getNodeTags())
+    length = max(pos.values()) - min(pos.values())
+
+    if modeNo:
+        u = [ops.nodeEigenvector(node_tag, modeNo)[0] for node_tag in node_tags]
+    else:
+        u = [ops.nodeDisp(node_tag)[0] for node_tag in node_tags]
+
+    max_u_abs = np.abs(u).max()
+
+    # e.g. a sdof system or zero displacements
+    if np.isclose(length, 0.0) or np.isclose(max_u_abs, 0.0):
+        return 1.0
+
+    return ratio * length / max_u_abs
+
+
+def _plot_defo_mode_1d(modeNo, sfac, nep, unDefoFlag, fmt_defo, fmt_undefo,
+                       fmt_defo_faces, fmt_undefo_faces,
+                       interpFlag, endDispFlag, fmt_nodes,
+                       fig_wi_he, fig_lbrt, node_supports,
+                       flag_plot_1d_along_x, ax):
+    """Deformed or mode shape of a 1d model (ndm=1, ndf=1).
+
+    With one dof per node the nodes are connected with straight lines, so
+    nep and interpFlag are not used.
+    """
+    node_tags = ops.getNodeTags()
+    ele_tags = ops.getEleTags()
+
+    if not ax:
+        if fig_wi_he:
+            fig_wi, fig_he = fig_wi_he
+            fig, ax = plt.subplots(figsize=(fig_wi/2.54, fig_he/2.54))
+        else:
+            fig, ax = plt.subplots()
+
+        if fig_lbrt:
+            fleft, fbottom, fright, ftop = fig_lbrt
+            fig.subplots_adjust(left=fleft, bottom=fbottom, right=fright, top=ftop)
+
+    pos = opsvmodel._node_pos_1d(node_tags)
+
+    if modeNo:
+        u = {node_tag: ops.nodeEigenvector(node_tag, modeNo)[0]
+             for node_tag in node_tags}
+    else:
+        u = {node_tag: ops.nodeDisp(node_tag)[0] for node_tag in node_tags}
+
+    for ele_tag in ele_tags:
+        ele_node_tags = ops.eleNodes(ele_tag)
+        ele_pos = [pos[node_tag] for node_tag in ele_node_tags]
+        ele_u = [sfac * u[node_tag] for node_tag in ele_node_tags]
+
+        if unDefoFlag:
+            x, y = opsvmodel._xy_1d(ele_pos, 0., flag_plot_1d_along_x)
+            ax.plot(x, y, **fmt_undefo)
+
+        x, y = opsvmodel._xy_1d(ele_pos, ele_u, flag_plot_1d_along_x)
+        ax.plot(x, y, **fmt_defo)
+
+    if endDispFlag:
+        x, y = opsvmodel._xy_1d([pos[node_tag] for node_tag in node_tags],
+                                [sfac * u[node_tag] for node_tag in node_tags],
+                                flag_plot_1d_along_x)
+        ax.plot(x, y, **fmt_nodes)
+
+    if node_supports:
+        opsvmodel._plot_supports(node_tags, pos_1d=pos,
+                                 flag_plot_1d_along_x=flag_plot_1d_along_x,
+                                 ax=ax)
+
+    ax.axis('equal')
+    ax.grid(False)
+
+    return ax
+
+
 def _plot_defo_mode_2d(modeNo, sfac, nep, unDefoFlag, fmt_defo, fmt_undefo,
                        fmt_defo_faces, fmt_undefo_faces,
                        interpFlag, endDispFlag, fmt_nodes,
@@ -489,7 +570,7 @@ def _plot_defo_mode_2d(modeNo, sfac, nep, unDefoFlag, fmt_defo, fmt_undefo,
             print(f'\nWarning! Elements not supported yet. nen: {nen}; must be: 2, 3, 4, 8.')  # noqa: E501
 
     if node_supports:
-        opsvmodel._plot_supports(node_tags, ax)
+        opsvmodel._plot_supports(node_tags, ax=ax)
 
     ax.axis('equal')
     ax.grid(False)
@@ -959,7 +1040,7 @@ def _plot_defo_mode_3d(modeNo, sfac, nep, unDefoFlag, fmt_defo, fmt_undefo,
                         lw=0.4, ms=2, mfc='g', mec='g')
 
     if node_supports:
-        opsvmodel._plot_supports(node_tags, ax)
+        opsvmodel._plot_supports(node_tags, ax=ax)
 
     ax.set_box_aspect((np.ptp(ax.get_xlim3d()),
                        np.ptp(ax.get_ylim3d()),
@@ -975,7 +1056,7 @@ def plot_defo(sfac=False, nep=17, unDefoFlag=1, fmt_defo=fmt_defo,
               fig_wi_he=False, fig_lbrt=False, node_supports=True,
               node_val_display=False, node_val_display_node_tags=False,
               node_val_display_rotations=True,
-              ax=False):
+              flag_plot_1d_along_x=True, ax=False):
     """Plot deformed shape of the structure.
 
     Args:
@@ -998,6 +1079,14 @@ def plot_defo(sfac=False, nep=17, unDefoFlag=1, fmt_defo=fmt_defo,
         sfac (float): the automatically calculated scale factor can be
             returned.
 
+        flag_plot_1d_along_x (bool): only for 1d models (ndm=1). True -
+            the nodes are placed along the x axis and the displacements are
+            plotted along this axis (axial vibrations); False - the nodes
+            are placed along the y axis and the displacements are plotted
+            horizontally (e.g. shear building models). Nodes sharing the
+            same coordinate (e.g. connected by zeroLength elements) are
+            spread at a unit distance in the order of their coordinates
+            and tags (default: True)
     Usage:
 
     ``sfac = plot_defo()`` - plot deformed shape with default parameters and
@@ -1017,9 +1106,20 @@ def plot_defo(sfac=False, nep=17, unDefoFlag=1, fmt_defo=fmt_defo,
     node_tags = ops.getNodeTags()
 
     if not sfac:
-        sfac = defo_scale(nep, node_tags)
+        if ndim == 1:
+            sfac = _sfac_1d(node_tags, 0)
+        else:
+            sfac = defo_scale(nep, node_tags)
 
-    if ndim == 2:
+    if ndim == 1:
+        ax = _plot_defo_mode_1d(0, sfac, nep, unDefoFlag, fmt_defo,
+                                fmt_undefo, fmt_defo_faces,
+                                fmt_undefo_faces, interpFlag,
+                                endDispFlag, fmt_nodes, fig_wi_he,
+                                fig_lbrt, node_supports,
+                                flag_plot_1d_along_x, ax)
+
+    elif ndim == 2:
         ax = _plot_defo_mode_2d(0, sfac, nep, unDefoFlag, fmt_defo,
                                 fmt_undefo, fmt_defo_faces,
                                 fmt_undefo_faces, interpFlag,
@@ -1071,7 +1171,8 @@ def plot_mode_shape(modeNo, sfac=False, nep=17, unDefoFlag=1,
                     interpFlag=1, endDispFlag=1,
                     fmt_nodes=fmt_nodes, Eo=0,
                     az_el=az_el, fig_wi_he=False,
-                    fig_lbrt=False, node_supports=True, ax=False):
+                    fig_lbrt=False, node_supports=True,
+                    flag_plot_1d_along_x=True, ax=False):
     """Plot mode shape of the structure obtained from eigenvalue analysis.
 
     Args:
@@ -1090,6 +1191,14 @@ def plot_mode_shape(modeNo, sfac=False, nep=17, unDefoFlag=1,
         nep (int): number of evaluation points for shape function interpolation
             (default: 17)
 
+        flag_plot_1d_along_x (bool): only for 1d models (ndm=1). True -
+            the nodes are placed along the x axis and the displacements are
+            plotted along this axis (axial vibrations); False - the nodes
+            are placed along the y axis and the displacements are plotted
+            horizontally (e.g. shear building models). Nodes sharing the
+            same coordinate (e.g. connected by zeroLength elements) are
+            spread at a unit distance in the order of their coordinates
+            and tags (default: True)
     Usage:
 
     ``plot_mode_shape(1)`` - plot the first mode shape with default parameters
@@ -1124,7 +1233,19 @@ def plot_mode_shape(modeNo, sfac=False, nep=17, unDefoFlag=1,
 
     ndim = ops.getNDM()[0]
 
-    if ndim == 2:
+    if ndim == 1:
+        if not sfac:
+            sfac = _sfac_1d(node_tags, modeNo, ratio)
+            print(f'\n- scale factor automatically calculated; sfac: {sfac} ')
+
+        ax = _plot_defo_mode_1d(modeNo, sfac, nep, unDefoFlag,
+                                fmt_defo, fmt_undefo, fmt_defo_faces,
+                                fmt_undefo_faces, interpFlag,
+                                endDispFlag, fmt_nodes, fig_wi_he,
+                                fig_lbrt, node_supports,
+                                flag_plot_1d_along_x, ax)
+
+    elif ndim == 2:
         if not sfac:
             for node_tag in node_tags:
                 x_crd = ops.nodeCoord(node_tag)[0]

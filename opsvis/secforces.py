@@ -834,7 +834,7 @@ def section_force_diagram_2d(sf_type, sfac=1., nep=17,
 
     if node_supports:
         node_tags = ops.getNodeTags()
-        ax = model._plot_supports(node_tags, ax)
+        ax = model._plot_supports(node_tags, ax=ax)
 
     # ax.grid(False)
 
@@ -1126,6 +1126,6 @@ def section_force_diagram_3d(sf_type, sfac=1., nep=17,
 
     if node_supports:
         node_tags = ops.getNodeTags()
-        ax = model._plot_supports(node_tags, ax)
+        ax = model._plot_supports(node_tags, ax=ax)
 
     return minVal, maxVal, ax
